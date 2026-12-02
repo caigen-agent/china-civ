@@ -503,11 +503,11 @@ export class MapView {
   drawBanners(ctx) {
     const s = this.view.s;
     const showVal = s >= 0.2;
-    const cities = this.data.citiesSorted;
+    const cities = this.data.bannerOrder || this.data.citiesSorted;
     const placed = [];
     this.banners = [];
     const W = this.cssW;
-    const H = this.cssH;
+    const H = this.cssH - 60; // 底部留给透镜条，旗标不钻到按钮下面
 
     for (const c of cities) {
       const [sx, sy] = this.toScreen(c.x, c.y);
@@ -522,23 +522,38 @@ export class MapView {
       const vw = val ? ctx.measureText(val).width : 0;
       const w = Math.max(nw, vw) + 16;
       const h = val ? 32 : 20;
-      const bx = sx + 9;
-      const by = sy - h - 9;
-
-      if (bx + w > W - 4 || by < 0) continue;
-      let clash = false;
-      for (const r of placed) {
-        if (bx < r.x + r.w + 2 && bx + w + 2 > r.x && by < r.y + r.h + 2 && by + h + 2 > r.y) { clash = true; break; }
+      // 优先级城市依次试六个方位，再逐级外推，尽量不让省会和经济第一城被挤掉
+      const priority = c.capital || c.provinceTop;
+      const base = priority
+        ? [[9, -h - 9, 1, -1], [-w - 9, -h - 9, -1, -1], [9, 9, 1, 1],
+           [-w - 9, 9, -1, 1], [9, -h / 2, 1, 0], [-w - 9, -h / 2, -1, 0]]
+        : [[9, -h - 9, 1, -1]];
+      const spots = [];
+      for (const d of priority ? [0, 26, 52] : [0]) {
+        for (const [dx, dy, ux, uy] of base) spots.push([sx + dx + ux * d, sy + dy + uy * d]);
       }
-      if (clash) continue;
+      let bx = 0;
+      let by = 0;
+      let fit = false;
+      for (const [px, py] of spots) {
+        if (px < 2 || py < 2 || px + w > W - 4 || py + h > H - 2) continue;
+        let clash = false;
+        for (const r of placed) {
+          if (px < r.x + r.w + 2 && px + w + 2 > r.x && py < r.y + r.h + 2 && py + h + 2 > r.y) { clash = true; break; }
+        }
+        if (!clash) { bx = px; by = py; fit = true; break; }
+      }
+      if (!fit) continue;
       placed.push({ x: bx, y: by, w, h });
 
-      // leader
+      // leader：连到旗标靠近锚点的一边
+      const ex = Math.min(Math.max(sx, bx + 2), bx + w - 2);
+      const ey = Math.min(Math.max(sy, by + 2), by + h - 2);
       ctx.strokeStyle = "rgba(150,105,65,0.5)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(bx + 1, by + h);
+      ctx.lineTo(ex, ey);
       ctx.stroke();
 
       // anchor diamond

@@ -51,6 +51,17 @@ LABEL_POS = {
     "香港特别行政区": (114.15, 22.35), "澳门特别行政区": (113.55, 22.15),
 }
 
+# 省会（首府）所在城市，按省级代码索引；直辖市即本市，港澳为特别行政区
+CAPITALS = {
+    "11": "北京", "12": "天津", "13": "石家庄", "14": "太原", "15": "呼和浩特",
+    "21": "沈阳", "22": "长春", "23": "哈尔滨", "31": "上海", "32": "南京",
+    "33": "杭州", "34": "合肥", "35": "福州", "36": "南昌", "37": "济南",
+    "41": "郑州", "42": "武汉", "43": "长沙", "44": "广州", "45": "南宁",
+    "46": "海口", "50": "重庆", "51": "成都", "52": "贵阳", "53": "昆明",
+    "54": "拉萨", "61": "西安", "62": "兰州", "63": "西宁", "64": "银川",
+    "65": "乌鲁木齐", "71": "台北", "81": "香港", "82": "澳门",
+}
+
 
 class Projection:
     def __init__(self, albers: Albers, min_x: float, max_y: float, margin: float = MARGIN_KM):
@@ -474,6 +485,17 @@ def main():
         c["rankIncome"] = inc_vals.index(c["income"]) + 1 if c.get("income") else None
         c["rankPerCapita"] = pc_vals.index(c["perCapita"]) + 1 if c.get("perCapita") else None
         c["rankDensity"] = den_vals.index(c["density"]) + 1 if c.get("density") else None
+
+    # 地图旗标优先级：省会（首府）与省内 GDP 第一的城市
+    for c in city_out:
+        c["capital"] = CAPITALS.get(c["province"]) == c["name"]
+    best_gdp = {}
+    for c in city_out:
+        if c.get("gdp") and (c["province"] not in best_gdp or c["gdp"] > best_gdp[c["province"]][1]):
+            best_gdp[c["province"]] = (c["id"], c["gdp"])
+    for c in city_out:
+        top = best_gdp.get(c["province"])
+        c["provinceTop"] = bool(c.get("gdp") and top and top[0] == c["id"])
 
     # peers: nearest five by GDP
     city_out.sort(key=lambda c: -(c.get("gdp") or 0))

@@ -17,11 +17,16 @@ async function loadData() {
     }))
   );
   const cities = citiesRaw.cities;
+  const citiesSorted = [...cities].sort((a, b) => (b.gdp || 0) - (a.gdp || 0));
+  // 地图旗标先画省会（首府）和省内 GDP 第一的城市，其余城市补空位
+  const priority = citiesSorted.filter((c) => c.capital || c.provinceTop);
+  const bannerOrder = priority.concat(citiesSorted.filter((c) => !(c.capital || c.provinceTop)));
   return {
     world,
     cities,
     cityById: new Map(cities.map((c) => [c.id, c])),
-    citiesSorted: [...cities].sort((a, b) => (b.gdp || 0) - (a.gdp || 0)),
+    citiesSorted,
+    bannerOrder,
     provinces: provincesRaw.provinces,
     provByCode: new Map(provincesRaw.provinces.map((p) => [p.code, p])),
     lenses,
