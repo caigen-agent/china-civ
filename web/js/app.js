@@ -29,10 +29,43 @@ async function loadData() {
     bannerOrder,
     provinces: provincesRaw.provinces,
     provByCode: new Map(provincesRaw.provinces.map((p) => [p.code, p])),
+    provBounds: provinceBounds(world, provincesRaw.provinces),
     lenses,
     nation,
     sources,
   };
+}
+
+// 每个省在地图上的包围盒，搜索省份后把镜头切过去
+function provinceBounds(world, provinces) {
+  const { radius, cols } = world.grid;
+  const sx = Math.sqrt(3) * radius;
+  const boxes = new Map();
+  for (let i = 0; i < world.owner.length; i++) {
+    const oi = world.owner[i];
+    if (oi < 0) continue;
+    const row = Math.floor(i / cols);
+    const col = i % cols;
+    const x = sx * (col + 0.5 * (row & 1));
+    const y = 1.5 * radius * row;
+    const b = boxes.get(oi);
+    if (!b) boxes.set(oi, { x0: x, x1: x, y0: y, y1: y });
+    else {
+      if (x < b.x0) b.x0 = x;
+      if (x > b.x1) b.x1 = x;
+      if (y < b.y0) b.y0 = y;
+      if (y > b.y1) b.y1 = y;
+    }
+  }
+  const byCode = new Map();
+  provinces.forEach((p, i) => {
+    // 澳门没有整格陆地，用省名位置兜底
+    byCode.set(p.code, boxes.get(i) || (p.label ? {
+      x0: p.label.x - 80, x1: p.label.x + 80,
+      y0: p.label.y - 80, y1: p.label.y + 80,
+    } : null));
+  });
+  return byCode;
 }
 
 function fmtLensValue(v, format) {
@@ -242,10 +275,17 @@ async function main() {
   function runSearch() {
     const text = q.value.trim();
     if (!text) return hideResults();
-    const hits = data.cities
+    const provs = data.provinces
+      .filter((p) => p.name.includes(text) || p.short.includes(text))
+      .sort((a, b) => (b.gdp || 0) - (a.gdp || 0))
+      .slice(0, 3)
+      .map((p) => ({ type: "province", p }));
+    const cities = data.cities
       .filter((c) => c.name.includes(text) || c.full.includes(text))
       .sort((a, b) => (b.gdp || 0) - (a.gdp || 0))
-      .slice(0, 8);
+      .slice(0, 8 - provs.length)
+      .map((c) => ({ type: "city", c }));
+    const hits = provs.concat(cities);
     searchHits = hits;
     searchIdx = hits.length ? 0 : -1;
     if (!hits.length) {
@@ -253,11 +293,20 @@ async function main() {
       results.hidden = false;
       return;
     }
-    results.innerHTML = hits.map((c, i) => `
-      <button data-city="${c.id}" class="${i === searchIdx ? "on" : ""}">
-        <b>${esc(c.name)}</b><small>${esc(c.provinceName)}</small>
-        <span class="val">${c.gdp ? fmtGdpShort(c.gdp) : "—"}</span>
-      </button>`).join("");
+    results.innerHTML = hits.map((h, i) => {
+      if (h.type === "province") {
+        return `
+      <button data-province="${h.p.code}" class="${i === searchIdx ? "on" : ""}">
+        <b>${esc(h.p.short)}</b><small>省级</small>
+        <span class="val">${h.p.gdp ? fmtGdpShort(h.p.gdp) : "—"}</span>
+      </button>`;
+      }
+      return `
+      <button data-city="${h.c.id}" class="${i === searchIdx ? "on" : ""}">
+        <b>${esc(h.c.name)}</b><small>${esc(h.c.provinceName)}</small>
+        <span class="val">${h.c.gdp ? fmtGdpShort(h.c.gdp) : "—"}</span>
+      </button>`;
+    }).join("");
     results.hidden = false;
   }
 
@@ -267,12 +316,31 @@ async function main() {
     [...results.querySelectorAll("button")].forEach((b, i) => b.classList.toggle("on", i === searchIdx));
   }
 
+  // 把镜头切到某省：按省界包围盒定缩放，面板占掉的宽度要扣掉
+  function focusProvince(code) {
+    const b = data.provBounds.get(code);
+    if (!b) return;
+    const availW = Math.max(320, map.cssW - map.panelReserve);
+    const availH = wide() ? map.cssH * 0.72 : Math.max(180, focusY() * 2 - 40);
+    const w = Math.max(b.x1 - b.x0, 240);
+    const h = Math.max(b.y1 - b.y0, 200);
+    const s = Math.max(0.22, Math.min(3, Math.min((availW * 0.86) / w, (availH * 0.86) / h)));
+    map.centerOn((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, s, focusY());
+  }
+
   function chooseSearch(i) {
-    const c = searchHits[i];
-    if (!c) return;
-    selectCity(c.id);
+    const hit = searchHits[i];
+    if (!hit) return;
     q.value = "";
     hideResults();
+    if (hit.type === "province") {
+      selectProvince(hit.p.code);
+      focusProvince(hit.p.code);
+      syncURL();
+      return;
+    }
+    const c = hit.c;
+    selectCity(c.id);
     map.centerOn(c.x, c.y, Math.max(0.55, map.view.s), focusY());
     syncURL();
   }
@@ -285,10 +353,12 @@ async function main() {
     else if (e.key === "Escape") { hideResults(); q.blur(); }
   });
   results.addEventListener("mousedown", (e) => {
-    const b = e.target.closest("[data-city]");
+    const b = e.target.closest("[data-city],[data-province]");
     if (!b) return;
     e.preventDefault();
-    const i = searchHits.findIndex((c) => c.id === b.dataset.city);
+    const i = b.dataset.province
+      ? searchHits.findIndex((h) => h.type === "province" && h.p.code === b.dataset.province)
+      : searchHits.findIndex((h) => h.type === "city" && h.c.id === b.dataset.city);
     chooseSearch(i);
   });
 
