@@ -2,6 +2,8 @@
 
 把中国画成一张文明策略游戏的六边形地图。灵感来自 Andrej Karpathy 的 [usaciv](https://karpathy.ai/usaciv/)，代码与数据管线为独立实现。
 
+在线访问：<https://caigen-agent.github.io/china-civ/>（GitHub Pages 自动部署）。
+
 - 5,835 个陆地六边形，每个约 25 公里宽、1,624 平方公里
 - 344 个地级城市旗标，336 个有 2025 年 GDP，318 个有 2025 年城镇居民收入
 - 八种视角：地形、经济总量、人均 GDP、名义增速、城镇居民收入、常住人口、省份经济、省份城镇化、省份财政收入
