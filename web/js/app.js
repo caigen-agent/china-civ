@@ -1,0 +1,471 @@
+// Boot, events, search, lenses, URL state.
+import { MapView } from "./render.js";
+import { cityPanel, provincePanel, overviewPanel, almanacTable, aboutSheet } from "./panel.js";
+import { fmtGdpShort, esc } from "./format.js";
+
+const $ = (sel) => document.querySelector(sel);
+const NICE_KM = [10, 20, 50, 100, 200, 500, 1000, 2000];
+
+const RAMP = ["#f7ecd0", "#f0d99b", "#e5bd63", "#d99a45", "#c8743a", "#b04a30", "#8c2c22"];
+
+async function loadData() {
+  const names = ["world", "cities", "provinces", "lenses", "nation", "sources"];
+  const [world, citiesRaw, provincesRaw, lenses, nation, sources] = await Promise.all(
+    names.map((n) => fetch(`data/${n}.json`).then((r) => {
+      if (!r.ok) throw new Error(`${n}.json: ${r.status}`);
+      return r.json();
+    }))
+  );
+  const cities = citiesRaw.cities;
+  return {
+    world,
+    cities,
+    cityById: new Map(cities.map((c) => [c.id, c])),
+    citiesSorted: [...cities].sort((a, b) => (b.gdp || 0) - (a.gdp || 0)),
+    provinces: provincesRaw.provinces,
+    provByCode: new Map(provincesRaw.provinces.map((p) => [p.code, p])),
+    lenses,
+    nation,
+    sources,
+  };
+}
+
+function fmtLensValue(v, format) {
+  if (v == null) return "—";
+  if (format === "yi") return v >= 1e12 ? (v / 1e12).toFixed(1) + "万亿" : Math.round(v / 1e8) + "亿";
+  if (format === "yuan") return Math.round(v).toLocaleString("zh-CN");
+  if (format === "wan") return Math.round(v / 1e4).toLocaleString("zh-CN") + "万";
+  if (format === "pct") return v.toFixed(1) + "%";
+  return String(v);
+}
+
+async function main() {
+  let data;
+  try {
+    data = await loadData();
+  } catch (err) {
+    document.body.innerHTML = `<div style="padding:80px;font:14px/1.8 -apple-system;color:#43321f">
+      <h2 style="font-family:serif">数据没有加载</h2>
+      <p>${esc(err.message)}</p>
+      <p>请在项目根目录运行 <code>python3 -m pipeline.serve</code>，再打开提示的地址。</p></div>`;
+    return;
+  }
+
+  const canvas = $("#map");
+  const stage = $("#stage");
+  const panel = $("#panel");
+  const modal = $("#modal");
+  const sheet = $("#sheet");
+  const legend = $("#legend");
+  const tip = $("#tip");
+  const hint = $("#hint");
+  const q = $("#q");
+  const results = $("#results");
+
+  const map = new MapView(canvas, data);
+  let currentCity = null;
+  let currentLens = "terrain";
+  let almanacSort = { key: "gdp", dir: -1 };
+  let panelOpen = false;
+
+  const wide = () => window.innerWidth > 900;
+  // 手机上侧栏是底部抽屉，把城市放在可见的上半屏
+  const focusY = () => (wide() ? undefined : Math.max(90, (map.cssH - window.innerHeight * 0.62) / 2));
+
+  const lensDefs = new Map();
+  lensDefs.set("terrain", { id: "terrain", name: "地形" });
+  for (const l of data.lenses) lensDefs.set(l.id, { ...l, kind: l.kind || "city" });
+
+  // ---------- URL ----------
+  const params = new URLSearchParams(location.search);
+  const initialCity = params.get("city");
+  const initialLens = params.get("lens");
+  const hasView = params.get("s") != null && params.get("x") != null && params.get("y") != null;
+
+  function syncURL() {
+    const p = new URLSearchParams();
+    if (currentCity) p.set("city", currentCity);
+    if (currentLens && currentLens !== "terrain") p.set("lens", currentLens);
+    p.set("x", Math.round(map.view.x));
+    p.set("y", Math.round(map.view.y));
+    p.set("s", map.view.s.toFixed(3));
+    history.replaceState(null, "", location.pathname + "?" + p.toString());
+  }
+
+  // ---------- legend ----------
+  function updateLegend() {
+    const info = map.lensInfo;
+    if (!currentLens || currentLens === "terrain" || !info) {
+      legend.hidden = true;
+      return;
+    }
+    legend.hidden = false;
+    $("#legendTitle").textContent = info.def.name + "（" + (info.def.kind === "province" ? "省级" : "市级") + "）";
+    $("#legendBar").style.background = `linear-gradient(90deg, ${RAMP.join(",")})`;
+    $("#legendLo").textContent = fmtLensValue(info.lo, info.def.format);
+    $("#legendHi").textContent = fmtLensValue(info.hi, info.def.format);
+  }
+
+  // ---------- lenses ----------
+  function renderLensChips() {
+    const box = $("#lenses");
+    box.innerHTML = "";
+    for (const [id, def] of lensDefs) {
+      const b = document.createElement("button");
+      b.textContent = def.name;
+      b.dataset.lens = id;
+      b.className = id === currentLens ? "on" : "";
+      box.appendChild(b);
+    }
+  }
+
+  function applyLens(id, silent) {
+    currentLens = id;
+    const def = lensDefs.get(id);
+    if (!def || id === "terrain") {
+      map.setLens(null);
+    } else {
+      map.setLens(def);
+    }
+    renderLensChips();
+    updateLegend();
+    if (!silent) syncURL();
+  }
+
+  // ---------- panel ----------
+  function openPanel(html) {
+    panel.innerHTML = html;
+    panel.classList.add("open");
+    document.body.classList.add("panel-open");
+    panel.scrollTop = 0;
+    panelOpen = true;
+  }
+
+  function closePanel() {
+    panel.classList.remove("open");
+    document.body.classList.remove("panel-open");
+    panelOpen = false;
+    currentCity = null;
+    map.select(null, null);
+    syncURL();
+  }
+
+  function selectCity(id) {
+    const c = data.cityById.get(id);
+    if (!c) return;
+    currentCity = id;
+    openPanel(cityPanel(c, data));
+    map.select("city", id);
+    syncURL();
+    hideResults();
+  }
+
+  function selectProvince(code) {
+    const p = data.provByCode.get(code);
+    if (!p) return;
+    currentCity = null;
+    openPanel(provincePanel(p, data));
+    map.select("province", code);
+    syncURL();
+  }
+
+  function openOverview() {
+    currentCity = null;
+    openPanel(overviewPanel(data));
+    map.select(null, null);
+    syncURL();
+  }
+
+  // ---------- modal ----------
+  function renderAlmanac() {
+    const list = [...data.cities].sort((a, b) => {
+      const k = almanacSort.key;
+      let av = a[k];
+      let bv = b[k];
+      if (k === "name" || k === "provinceName") {
+        return String(av).localeCompare(String(bv), "zh-CN") * almanacSort.dir;
+      }
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (av - bv) * almanacSort.dir;
+    });
+    sheet.innerHTML = `
+      <button class="sheet-close" data-close="modal">×</button>
+      <h2>城市百科</h2>
+      <p class="lede">${data.cities.length} 个城市，按 GDP 排序；点表头换排序，点行看图。</p>
+      ${almanacTable(list, almanacSort.key, almanacSort.dir, data)}`;
+  }
+
+  function openAlmanac() {
+    renderAlmanac();
+    modal.hidden = false;
+  }
+
+  function openAbout() {
+    sheet.innerHTML = aboutSheet(data);
+    modal.hidden = false;
+  }
+
+  function closeModal() {
+    modal.hidden = true;
+  }
+
+  // ---------- tooltip ----------
+  function showTip(x, y, html) {
+    tip.innerHTML = html;
+    tip.hidden = false;
+    const stageRect = stage.getBoundingClientRect();
+    const px = x - stageRect.left;
+    const py = y - stageRect.top;
+    tip.style.left = Math.min(stageRect.width - 230, px + 14) + "px";
+    tip.style.top = Math.max(8, py + 16) + "px";
+  }
+
+  function hideTip() {
+    tip.hidden = true;
+  }
+
+  // ---------- search ----------
+  let searchIdx = -1;
+  let searchHits = [];
+
+  function hideResults() {
+    results.hidden = true;
+    searchIdx = -1;
+  }
+
+  function runSearch() {
+    const text = q.value.trim();
+    if (!text) return hideResults();
+    const hits = data.cities
+      .filter((c) => c.name.includes(text) || c.full.includes(text))
+      .sort((a, b) => (b.gdp || 0) - (a.gdp || 0))
+      .slice(0, 8);
+    searchHits = hits;
+    searchIdx = hits.length ? 0 : -1;
+    if (!hits.length) {
+      results.innerHTML = `<div style="padding:10px 12px;font-size:12px;color:#8a7a62">没有找到「${esc(text)}」</div>`;
+      results.hidden = false;
+      return;
+    }
+    results.innerHTML = hits.map((c, i) => `
+      <button data-city="${c.id}" class="${i === searchIdx ? "on" : ""}">
+        <b>${esc(c.name)}</b><small>${esc(c.provinceName)}</small>
+        <span class="val">${c.gdp ? fmtGdpShort(c.gdp) : "—"}</span>
+      </button>`).join("");
+    results.hidden = false;
+  }
+
+  function moveSearch(delta) {
+    if (!searchHits.length) return;
+    searchIdx = (searchIdx + delta + searchHits.length) % searchHits.length;
+    [...results.querySelectorAll("button")].forEach((b, i) => b.classList.toggle("on", i === searchIdx));
+  }
+
+  function chooseSearch(i) {
+    const c = searchHits[i];
+    if (!c) return;
+    selectCity(c.id);
+    q.value = "";
+    hideResults();
+    map.centerOn(c.x, c.y, Math.max(0.55, map.view.s), focusY());
+    syncURL();
+  }
+
+  q.addEventListener("input", runSearch);
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); moveSearch(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); moveSearch(-1); }
+    else if (e.key === "Enter") { e.preventDefault(); chooseSearch(searchIdx); }
+    else if (e.key === "Escape") { hideResults(); q.blur(); }
+  });
+  results.addEventListener("mousedown", (e) => {
+    const b = e.target.closest("[data-city]");
+    if (!b) return;
+    e.preventDefault();
+    const i = searchHits.findIndex((c) => c.id === b.dataset.city);
+    chooseSearch(i);
+  });
+
+  // ---------- pointer ----------
+  let drag = null;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    // 合成事件（自动化测试）没有活动指针，捕获会抛错，直接跳过
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    drag = { x: e.clientX, y: e.clientY, ox: e.clientX, oy: e.clientY, moved: false };
+    canvas.classList.add("dragging");
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    if (drag) {
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (Math.abs(e.clientX - drag.ox) + Math.abs(e.clientY - drag.oy) > 4) drag.moved = true;
+      if (drag.moved) map.panBy(dx, dy);
+      return;
+    }
+    const hit = map.hit(px, py);
+    if (hit.cell !== map.hover) {
+      map.hover = hit.cell;
+      map.requestRender();
+    }
+    if (hit.cityId) {
+      const c = data.cityById.get(hit.cityId);
+      const g = c.growthPct != null ? `　<small>名义 ${c.growthPct > 0 ? "+" : ""}${c.growthPct.toFixed(1)}%</small>` : "";
+      showTip(e.clientX, e.clientY, `<b>${esc(c.name)}</b>　<small>${esc(c.provinceName)}</small><br>
+        <small>2025 年 GDP</small> <em>${c.gdp ? fmtGdpShort(c.gdp) : "—"}</em>${g}`);
+      canvas.style.cursor = "pointer";
+    } else if (hit.province) {
+      const p = data.provByCode.get(hit.province);
+      const g = p.growthPct != null ? `　<small>名义 ${p.growthPct > 0 ? "+" : ""}${p.growthPct.toFixed(1)}%</small>` : "";
+      showTip(e.clientX, e.clientY, `<b>${esc(p.short)}</b>　<small>省级</small><br>
+        <small>2025 年 GDP</small> <em>${p.gdp ? fmtGdpShort(p.gdp) : "—"}</em>${g}`);
+      canvas.style.cursor = "pointer";
+    } else {
+      hideTip();
+      canvas.style.cursor = "grab";
+    }
+  });
+
+  canvas.addEventListener("pointerup", (e) => {
+    canvas.classList.remove("dragging");
+    if (drag && !drag.moved) {
+      const rect = canvas.getBoundingClientRect();
+      const hit = map.hit(e.clientX - rect.left, e.clientY - rect.top);
+      if (hit.cityId) selectCity(hit.cityId);
+      else if (hit.province) selectProvince(hit.province);
+    }
+    drag = null;
+    syncURL();
+  });
+
+  canvas.addEventListener("pointerleave", () => {
+    hideTip();
+    if (map.hover !== -1) {
+      map.hover = -1;
+      map.requestRender();
+    }
+  });
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    map.zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.0013));
+    scheduleURL();
+  }, { passive: false });
+
+  canvas.addEventListener("dblclick", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    map.zoomAt(e.clientX - rect.left, e.clientY - rect.top, 1.7);
+    syncURL();
+  });
+
+  let urlTimer = 0;
+  function scheduleURL() {
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(syncURL, 250);
+  }
+
+  // ---------- document-level clicks ----------
+  document.addEventListener("click", (e) => {
+    const close = e.target.closest("[data-close]");
+    if (close) {
+      if (close.dataset.close === "modal") closeModal();
+      else closePanel();
+      return;
+    }
+    const sort = e.target.closest("[data-sort]");
+    if (sort) {
+      const key = sort.dataset.sort;
+      if (almanacSort.key === key) almanacSort.dir *= -1;
+      else almanacSort = { key, dir: key === "name" ? 1 : -1 };
+      renderAlmanac();
+      return;
+    }
+    const cityBtn = e.target.closest("[data-city]");
+    if (cityBtn) {
+      selectCity(cityBtn.dataset.city);
+      if (cityBtn.closest("#modal")) closeModal();
+      return;
+    }
+    const lensBtn = e.target.closest("[data-lens]");
+    if (lensBtn) {
+      applyLens(lensBtn.dataset.lens);
+      return;
+    }
+  });
+
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!modal.hidden) closeModal();
+      else if (!results.hidden) hideResults();
+      else if (panelOpen) closePanel();
+    } else if (e.key === "+" || e.key === "=") {
+      map.zoomAt(map.cssW / 2, map.cssH / 2, 1.3);
+      syncURL();
+    } else if (e.key === "-" || e.key === "_") {
+      map.zoomAt(map.cssW / 2, map.cssH / 2, 1 / 1.3);
+      syncURL();
+    }
+  });
+
+  $("#almanacBtn").addEventListener("click", openAlmanac);
+  $("#aboutBtn").addEventListener("click", openAbout);
+
+  // ---------- scale bar ----------
+  function updateScale() {
+    const s = map.view.s;
+    const target = 100 / s;
+    let km = NICE_KM.find((v) => v >= target) || NICE_KM[NICE_KM.length - 1];
+    $("#scaleLabel").textContent = km + " 公里";
+    $("#scaleBar").style.width = Math.round(km * s) + "px";
+  }
+  map.onRender = updateScale;
+
+  // ---------- resize ----------
+  function resize() {
+    map.resize();
+    if (wide() !== (map.panelReserve > 0)) {
+      map.panelReserve = wide() && panelOpen ? 368 : 0;
+      map.fit();
+    }
+  }
+  window.addEventListener("resize", resize);
+
+  // ---------- boot ----------
+  map.panelReserve = wide() ? 368 : 0;
+  map.fit();
+  if (hasView) {
+    map.view = {
+      x: Number(params.get("x")),
+      y: Number(params.get("y")),
+      s: Number(params.get("s")),
+    };
+    map.clampPan();
+    map.requestRender();
+  }
+  applyLens(initialLens && lensDefs.has(initialLens) ? initialLens : "terrain", true);
+  if (initialCity && data.cityById.has(initialCity)) {
+    selectCity(initialCity);
+    if (!hasView) {
+      const c = data.cityById.get(initialCity);
+      map.centerOn(c.x, c.y, 0.5, focusY());
+    }
+  } else if (wide()) {
+    openOverview();
+  }
+
+  setTimeout(() => (hint.style.opacity = "0"), 7000);
+}
+
+main();
