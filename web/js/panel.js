@@ -1,4 +1,5 @@
 // Side panel, almanac and about sheet.
+import { cityCover } from "./atlas.js";
 import { esc, fmtArea, fmtGdp, fmtPct, fmtPop, fmtYuan, fmtGdpShort, fmtNum } from "./format.js";
 
 const TERRAIN_COLORS = { 1: "#9cc46b", 2: "#c3b45c", 3: "#b9784b", 4: "#dda94e", 5: "#8d7186", 6: "#f4f8f6" };
@@ -95,11 +96,12 @@ export function cityPanel(c, data) {
       ${stat("辖区面积", areaKm ? fmtNum(areaKm) : "—", "平方公里", "边界量算")}
       ${stat("第二产业占比", ind2.v, ind2.unit, c._ind2share ? `${c.industryYear || 2023} 年` : "未收录")}
     </div>
+    ${cityCover(c,data)}
     ${terrainBar(c, data.world)}
     ${industryBar(c.industry, c.industryYear)}
     ${peers ? `<div class="sec"><h3>经济体量相近的城市</h3><div class="peers">${peers}</div></div>` : ""}
     <div class="src">
-      2025 年 GDP、名义增速、城镇居民收入来自各市统计公报（鸥维数据汇编）；人口为${popNote}；三次产业为 ${c.industryYear || 2023} 年口径；辖区面积按边界量算，与官方辖区面积可能有出入。
+      2025 年 GDP、名义增速、城镇居民收入来自各市统计公报（鸥维数据汇编）；人口为${popNote}；${c.industry || c.industryRatio ? `三次产业为 ${c.industryYear} 年，来自${c.wikiIndustry?"维基百科":"chinaciv"}；` : "三次产业暂无完整数据；"}辖区面积按边界量算，与官方辖区面积可能有出入。
       ${c.gdp == null ? `该市 2025 年 GDP 未收录，图上不上色。${c.gdpPrev ? `2023 年 GDP 为 ${fmtGdp(c.gdpPrev).v} ${fmtGdp(c.gdpPrev).unit}。` : ""}` : ""}
     </div>
   </div>`;
@@ -194,7 +196,7 @@ export function overviewPanel(data, ranked = false) {
     </div>
     <div class="sec"><h3>2025 年城市 GDP 前十</h3>${cityRows(top, data, 10)}</div>
     <div class="sec"><h3>怎么读</h3>
-      <div class="p-note">每个六边形对边间距约 43.3 公里、1,624 平方公里。颜色表示地形；点底部的透镜，可以换成经济、人口、收入、增速、城镇化等视角。点击城市看它的数字，点击省份看全省。</div>
+      <div class="p-note">每格对边间距约 43.3 公里，面积约 1,624 平方公里。搜索或点击城市，再从下方分类浏览图文与产业数据。点击右上角“全国”返回全图。</div>
     </div>
     <div class="src">国家数据：国家统计局《2025 年国民经济和社会发展统计公报》。城市与省份数据见各市、各省 2025 年统计公报。</div>
   </div>`;
@@ -240,10 +242,13 @@ export function aboutSheet(data) {
       <li>投影：球面 Albers 等积圆锥（标准纬线 25°N / 47°N），单位公里。等积保证每个六边形代表同样的面积。</li>
       <li>网格：尖顶六边形，外接圆半径 25 公里，交错行排列；每个格子约 1,624 平方公里。</li>
       <li>地形：对每个格子取 19 个采样点的高程，按均值与起伏分类为平原、丘陵、山地、高原、高山、雪山；浮雕使用 ETOPO1 高程插值与西北光照。细部纹理、垂直起伏和设色为艺术处理，底板仅作衬托。</li>
-      <li>城市：地级行政区的边界来自 DataV，驻地取行政中心；GDP、增速、收入来自 2025 年统计公报；三次产业仍为 2023 年口径。</li>
+      <li>城市：地级行政区的边界来自 DataV，驻地取行政中心；GDP、增速、收入来自 2025 年统计公报；三次产业优先沿用原有 2023 年统计，缺项用维基百科注明年份的数据补录。</li>
       <li>人均 GDP：2025 年 GDP ÷ 最近一年常住人口。直辖市用 2025 年末人口，其余城市多为 2023 年末人口，属估算值。</li>
       <li>缺失即缺失：没有公开数据的城市在透镜上不上色，面板显示“—”，不按 0 处理。</li>
     </ul>
+    <h3>城市图鉴</h3>
+    <p>图鉴摘编自中文维基百科贡献者，文字经简体转换、删节和分类，按 <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a> 共享。点击卡片的“维基百科”查看对应版本及编辑历史。图片来自维基共享资源，各图作者和许可见“图源”。</p>
+    <p>人物按出生年代大致分为历史人物与近当代人物，1912 年前后为参考界线，联系包括籍贯与活动地。企业含创办地、总部与主要经营地，院校含校区及历史沿革。选录不代表规模、声誉排名。地方风味可能跨市流传。</p>
     <h3>数据来源</h3>
     <p>${data.quarter.period} GDP · <a href="${data.quarter.nationalSource}" target="_blank" rel="noopener">国家统计局初步核算表 1</a> · <a href="${data.quarter.regionalSource}" target="_blank" rel="noopener">对外经济贸易大学数字经济实验室表 1</a>。地区总量取整至亿元，未收录港澳台。</p>
     <div class="sources">${src}</div>

@@ -1,4 +1,5 @@
 // Boot, events, search, lenses, URL state.
+import { atlasTray } from "./atlas.js";
 import { MapView, RAMP } from "./render.js";
 import { cityPanel, provincePanel, overviewPanel, almanacTable, aboutSheet } from "./panel.js";
 import { fmtGdpShort, esc } from "./format.js";
@@ -8,8 +9,8 @@ const NICE_KM = [10, 20, 50, 100, 200, 500, 1000, 2000];
 
 
 async function loadData() {
-  const names = ["world", "cities", "provinces", "lenses", "nation", "sources", "quarter"];
-  const [world, citiesRaw, provincesRaw, lenses, nation, sources, quarter] = await Promise.all(
+  const names = ["world", "cities", "provinces", "lenses", "nation", "sources", "quarter", "atlas"];
+  const [world, citiesRaw, provincesRaw, lenses, nation, sources, quarter, atlas] = await Promise.all(
     names.map((n) => fetch(`data/${n}.json`).then((r) => {
       if (!r.ok) throw new Error(`${n}.json: ${r.status}`);
       return r.json();
@@ -23,12 +24,29 @@ async function loadData() {
     field: "quarterGDP", format: "yi", unit: "亿元", scale: 1e8,
     rule: quarter.period + "地区生产总值，现价累计，31 个省级地区", source: "对外经济贸易大学数字经济实验室，表 1" });
   const cities = citiesRaw.cities;
+  for (const c of cities) {
+    const row=atlas.cities[c.id].sectors;
+    const ratio=atlas.cities[c.id].ratio;
+    if (!c.industry && ratio) {
+      c.industryYear=ratio[0];
+      c.industryRatio=ratio.slice(1,4);
+      c.wikiIndustry=ratio[4] || atlas.cities[c.id].rev;
+      c._ind2share=ratio[2];
+    }
+    if(!c.industry && row) {
+      const [year,primary,secondary,tertiary]=row;
+      c.industryYear=year;
+      c.industry={primary:primary*1e8,secondary:secondary*1e8,tertiary:tertiary*1e8};
+      c.wikiIndustry=atlas.cities[c.id].rev;
+    }
+    if(c.industry) c._ind2share=100*c.industry.secondary/Object.values(c.industry).reduce((a,b)=>a+b,0);
+  }
   const citiesSorted = [...cities].sort((a, b) => (b.gdp || 0) - (a.gdp || 0));
   // 地图旗标先画省会（首府）和省内 GDP 第一的城市，其余城市补空位
   const priority = citiesSorted.filter((c) => c.capital || c.provinceTop);
   const bannerOrder = priority.concat(citiesSorted.filter((c) => !(c.capital || c.provinceTop)));
   return {
-    world, quarter,
+    world, quarter, atlas,
     cities,
     cityById: new Map(cities.map((c) => [c.id, c])),
     citiesSorted,
@@ -120,6 +138,62 @@ async function main() {
   lensDefs.set("terrain", { id: "terrain", name: "山川浮雕" });
   for (const l of data.lenses) lensDefs.set(l.id, { ...l, kind: l.kind || "city" });
 
+  let topic=-1, province=null, compareId=null;
+  const tray=$("#tray");
+  const peopleLenses=["pop","income","provurban"];
+  function refreshTray() {
+    tray.hidden=topic<0;
+    document.body.classList.toggle("reading", topic>=0);
+    for(const el of document.querySelectorAll("[data-topic]")) el.setAttribute("aria-pressed", Number(el.dataset.topic)===topic);
+    tray.innerHTML=topic<0 ? "" : atlasTray(data,topic,currentCity,province,compareId);
+    if(topic>=0 && !wide()) {
+      panel.classList.remove("open");
+      document.body.classList.remove("panel-open");
+      panelOpen=false;
+    }
+  }
+  function changeTopic(i) {
+    if(i<0) {
+      if(currentCity && topic>=0 && !wide()) openPanel(cityPanel(data.cityById.get(currentCity),data));
+      applyLens(i===-1?"terrain":i===-2?"gdp":"pop");
+      return;
+    }
+    if(map.lens?.kind==="province") {
+      currentLens="terrain";
+      map.setLens(null);
+      updateLegend();
+    }
+    topic=i;
+    refreshTray();
+    if(currentCity) {
+      const c=data.cityById.get(currentCity);
+      map.centerOn(c.x,c.y,map.view.s,(map.cssH-tray.offsetHeight)/2);
+    }
+    syncURL();
+  }
+  $("#topics").onclick=e=>{
+    const b=e.target.closest("[data-topic]");
+    if(b) changeTopic(Number(b.dataset.topic));
+  };
+  tray.onchange=e=>{
+    if(e.target.id==="compare") {compareId=e.target.value;refreshTray();}
+    if(e.target.id==="atlasCity" && e.target.value) selectCity(e.target.value);
+  };
+  tray.onclick=e=>{
+    if(e.target.hasAttribute("data-fold")) {
+      applyLens(currentLens);
+      const c=data.cityById.get(currentCity);
+      if(c) map.centerOn(c.x,c.y,map.view.s);
+      syncURL();
+    }
+    if(e.target.dataset.step) {
+      const list=tray.querySelector(".cards,.sectors");
+      list?.scrollBy({left:Number(e.target.dataset.step)*list.clientWidth*.86,behavior:"smooth"});
+    }
+  };
+  document.addEventListener("error", e=>{
+    if(e.target.tagName==="IMG") e.target.closest("figure")?.remove();
+  },true);
   // ---------- URL ----------
   const params = new URLSearchParams(location.search);
   const initialCity = params.get("city");
@@ -128,6 +202,7 @@ async function main() {
 
   function syncURL() {
     const p = new URLSearchParams();
+    if (topic>=0) p.set("topic",topic);
     if (currentCity) p.set("city", currentCity);
     if (currentLens && currentLens !== "terrain") p.set("lens", currentLens);
     p.set("x", Math.round(map.view.x));
@@ -156,6 +231,9 @@ async function main() {
     const box = $("#lenses");
     box.innerHTML = "";
     for (const [id, def] of lensDefs) {
+      if ((topic===-3)!==peopleLenses.includes(id)) continue;
+      if (topic===-1 && id!=="terrain") continue;
+      if (topic===-2 && id==="terrain") continue;
       const b = document.createElement("button");
       b.textContent = def.name;
       b.dataset.lens = id;
@@ -176,9 +254,15 @@ async function main() {
     } else {
       map.setLens(def);
     }
+    topic=id==="terrain"?-1:peopleLenses.includes(id)?-3:-2;
+    refreshTray();
     renderLensChips();
     boxScroll(id);
     if (!silent && wide() && (id === "quarter" || panel.querySelector(".ranking"))) openOverview();
+    if(!silent && currentCity) {
+      const c=data.cityById.get(currentCity);
+      map.centerOn(c.x,c.y,map.view.s,focusY());
+    }
     updateLegend();
     if (!silent) syncURL();
   }
@@ -197,8 +281,11 @@ async function main() {
     panel.classList.remove("open");
     document.body.classList.remove("panel-open");
     panelOpen = false;
+    province=null;
     map.panelReserve = 0;
     currentCity = null;
+    province=null;
+    refreshTray();
     map.select(null, null);
     syncURL();
   }
@@ -207,8 +294,11 @@ async function main() {
     const c = data.cityById.get(id);
     if (!c) return;
     currentCity = id;
+    province=null;
     openPanel(cityPanel(c, data));
     map.select("city", id);
+    refreshTray();
+    if(topic>=0) map.centerOn(c.x,c.y,Math.max(.32,map.view.s),(map.cssH-tray.offsetHeight)/2);
     syncURL();
     hideResults();
   }
@@ -218,6 +308,8 @@ async function main() {
     if (!p) return;
     currentCity = null;
     openPanel(provincePanel(p, data));
+    province=code;
+    refreshTray();
     map.select("province", code);
     syncURL();
   }
@@ -225,6 +317,8 @@ async function main() {
   function openOverview() {
     currentCity = null;
     openPanel(overviewPanel(data, currentLens === "quarter"));
+    province=null;
+    refreshTray();
     map.select(null, null);
     syncURL();
   }
@@ -300,7 +394,7 @@ async function main() {
       .sort((a, b) => (b.gdp || 0) - (a.gdp || 0))
       .slice(0, 8 - provs.length)
       .map((c) => ({ type: "city", c }));
-    const hits = provs.concat(cities);
+    const hits = cities.some(h=>h.c.name===text || h.c.full===text) ? cities.concat(provs) : provs.concat(cities);
     searchHits = hits;
     searchIdx = hits.length ? 0 : -1;
     if (!hits.length) {
@@ -356,7 +450,7 @@ async function main() {
     }
     const c = hit.c;
     selectCity(c.id);
-    map.centerOn(c.x, c.y, Math.max(0.55, map.view.s), focusY());
+    map.centerOn(c.x, c.y, Math.max(0.55, map.view.s), topic>=0?(map.cssH-tray.offsetHeight)/2:focusY());
     syncURL();
   }
 
@@ -513,6 +607,7 @@ async function main() {
     if (e.key === "Escape") {
       if (!modal.hidden) closeModal();
       else if (!results.hidden) hideResults();
+      else if (topic>=0) applyLens(currentLens);
       else if (panelOpen) closePanel();
     } else if (e.key === "+" || e.key === "=") {
       map.zoomAt(map.cssW / 2, map.cssH / 2, 1.3);
@@ -539,12 +634,24 @@ async function main() {
   // ---------- resize ----------
   function resize() {
     map.resize();
+    if(topic>=0) refreshTray();
     map.panelReserve = wide() && panelOpen ? 368 : 0;
     map.fit();
   }
   window.addEventListener("resize", resize);
 
-  $("#overview").onclick = openOverview;
+  $("#overview").onclick = () => {
+    q.value="";
+    hideResults();
+    hideTip();
+    if(topic>=0) applyLens(currentLens,true);
+    if(wide()) openOverview();
+    else closePanel();
+    $("#topics").scrollLeft=0;
+    map.hover=-1;
+    map.fit();
+    syncURL();
+  };
   $("#home").onclick = () => { map.fit(); syncURL(); };
   for (const [id, factor] of [["#plus",1.5],["#minus",1/1.5]]) {
     $(id).onclick = () => {
@@ -580,6 +687,7 @@ async function main() {
     openOverview();
   }
 
+  if(params.has("topic") && /^[0-6]$/.test(params.get("topic"))) changeTopic(Number(params.get("topic")));
   setTimeout(() => (hint.style.opacity = "0"), 7000);
 }
 

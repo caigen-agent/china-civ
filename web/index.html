@@ -10,7 +10,7 @@
 <header class="topbar">
   <div class="brand">
     <h1>华夏方舆</h1>
-    <span>中国地形与经济图志</span>
+    <span>中国城市人文与经济图志</span>
   </div>
   <div class="search">
     <input id="q" type="search" placeholder="搜索城市，如 深圳、喀什" autocomplete="off" spellcheck="false">
@@ -53,6 +53,11 @@
   </footer>
 </main>
 
+<section id="tray" aria-label="分类内容" hidden></section>
+<nav id="topics" aria-label="城市分类">
+ <button data-topic="-1">山川地形</button><button data-topic="-2">经济</button><button data-topic="-3">人口与收入</button><button data-topic="6">三次产业</button>
+ <button data-topic="0">文化景点</button><button data-topic="1">经典美食</button><button data-topic="2">历史人物</button><button data-topic="3">当代人物</button><button data-topic="4">高等学府</button><button data-topic="5">知名企业</button>
+</nav>
 <aside class="panel" id="panel" aria-live="polite"></aside>
 
 <div class="modal" id="modal" hidden>
