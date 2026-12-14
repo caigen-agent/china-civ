@@ -467,3 +467,44 @@ button { font-family: inherit; color: inherit; }
   }
   .panel.open { transform: none; }
 }
+
+/* Relief atlas */
+.topbar { background:#142f30; border-color:#927955; box-shadow:0 3px 14px #13282738 }
+.brand h1,.nav button {color:#fff3d6}
+.brand span {color:#bdcfc5}
+.nav button {background:transparent;border-color:#ffffff42}
+.nav button:hover {color:#f7ce86;background:#ffffff12}
+.search input {background-color:#fffaf0}
+.controls {position:absolute;left:16px;top:44px;display:grid;box-shadow:0 4px 14px #172e3430;border-radius:8px;overflow:hidden}
+.controls button {cursor:pointer;border:0;border-bottom:1px solid #dedacc;background:#fffaf0;color:#163936;width:40px;height:38px;font-size:12px}
+.controls button:nth-child(-n+2){font-size:20px}
+.controls button:hover,.controls [aria-pressed=true]{background:#204943;color:white}
+.lenses {bottom:26px;left:14px;max-width:calc(100% - 28px);flex-wrap:nowrap;overflow:auto;scrollbar-width:thin;padding:5px;background:#fffaf0ee;border-radius:10px;box-shadow:0 5px 25px #10272840;gap:2px}
+.lenses button {border:0;background:none;border-radius:6px;padding:0 10px}
+.lenses button.on {background:#184640}
+.credit {color:#fff;bottom:6px;text-shadow:0 1px 3px #234}
+.legend {bottom:84px}
+.hint {bottom:auto;top:16px;color:#293f3c}
+.latest {padding:16px 18px;background:linear-gradient(110deg,#153937,#29554b);color:#f6e7c1;border-radius:9px;font-size:12px;line-height:1.6}
+.latest strong {font: 600 32px/1.55 Georgia,serif;color:white;letter-spacing:.025em}
+.latest a {color:#fff4d3}
+.annual {font:600 14px var(--serif);margin:18px 0 10px}
+@media(min-width:861px){.panel-open .lenses{max-width:calc(100% - 396px)}}
+@media(max-width:860px){
+ .lenses{bottom:12px;right:10px;left:10px;max-width:none}
+ .controls{left:10px}
+ .topbar{gap:6px;padding:0 8px}
+ .brand h1{font-size:17px;letter-spacing:.05em}
+ .nav{gap:2px}
+ .nav button{padding:0 5px;font-size:12px}
+ .search{min-width:0;flex:1}
+ .search input{padding-right:3px;font-size:12px}
+ .legend{bottom:65px}
+}
+.hint,.scalebar {color:#e0eee8}
+.scalebar i {border-color:#cbd7cd}
+.ranking h3 {font-size:14px;margin:22px 0 10px}
+.ranking button {width:100%;display:flex;align-items:center;gap:12px;padding:10px 8px;cursor:pointer;border:0;border-bottom:2px solid #fcf6e8;background:linear-gradient(to right,#d3e3d6 var(--share),transparent var(--share))}
+.ranking button:hover {background:#edd29c}
+.ranking small {width:18px;color:#496555}
+.ranking b {margin-left:auto;font-variant-numeric:tabular-nums}

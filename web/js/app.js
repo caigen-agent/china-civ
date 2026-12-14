@@ -1,28 +1,34 @@
 // Boot, events, search, lenses, URL state.
-import { MapView } from "./render.js";
+import { MapView, RAMP } from "./render.js";
 import { cityPanel, provincePanel, overviewPanel, almanacTable, aboutSheet } from "./panel.js";
 import { fmtGdpShort, esc } from "./format.js";
 
 const $ = (sel) => document.querySelector(sel);
 const NICE_KM = [10, 20, 50, 100, 200, 500, 1000, 2000];
 
-const RAMP = ["#f7ecd0", "#f0d99b", "#e5bd63", "#d99a45", "#c8743a", "#b04a30", "#8c2c22"];
 
 async function loadData() {
-  const names = ["world", "cities", "provinces", "lenses", "nation", "sources"];
-  const [world, citiesRaw, provincesRaw, lenses, nation, sources] = await Promise.all(
+  const names = ["world", "cities", "provinces", "lenses", "nation", "sources", "quarter"];
+  const [world, citiesRaw, provincesRaw, lenses, nation, sources, quarter] = await Promise.all(
     names.map((n) => fetch(`data/${n}.json`).then((r) => {
       if (!r.ok) throw new Error(`${n}.json: ${r.status}`);
       return r.json();
     }))
   );
+  for (const p of provincesRaw.provinces) {
+    const yi = quarter.regionalYi[p.short];
+    if (yi) p.quarterGDP = yi * 1e8;
+  }
+  lenses.unshift({ id: "quarter", name: "2026 前三季 GDP", kind: "province",
+    field: "quarterGDP", format: "yi", unit: "亿元", scale: 1e8,
+    rule: quarter.period + "地区生产总值，现价累计，31 个省级地区", source: "对外经济贸易大学数字经济实验室，表 1" });
   const cities = citiesRaw.cities;
   const citiesSorted = [...cities].sort((a, b) => (b.gdp || 0) - (a.gdp || 0));
   // 地图旗标先画省会（首府）和省内 GDP 第一的城市，其余城市补空位
   const priority = citiesSorted.filter((c) => c.capital || c.provinceTop);
   const bannerOrder = priority.concat(citiesSorted.filter((c) => !(c.capital || c.provinceTop)));
   return {
-    world,
+    world, quarter,
     cities,
     cityById: new Map(cities.map((c) => [c.id, c])),
     citiesSorted,
@@ -111,7 +117,7 @@ async function main() {
   const focusY = () => (wide() ? undefined : Math.max(90, (map.cssH - window.innerHeight * 0.62) / 2));
 
   const lensDefs = new Map();
-  lensDefs.set("terrain", { id: "terrain", name: "地形" });
+  lensDefs.set("terrain", { id: "terrain", name: "山川浮雕" });
   for (const l of data.lenses) lensDefs.set(l.id, { ...l, kind: l.kind || "city" });
 
   // ---------- URL ----------
@@ -127,6 +133,7 @@ async function main() {
     p.set("x", Math.round(map.view.x));
     p.set("y", Math.round(map.view.y));
     p.set("s", map.view.s.toFixed(3));
+    if (location.protocol === "file:") return;
     history.replaceState(null, "", location.pathname + "?" + p.toString());
   }
 
@@ -138,7 +145,7 @@ async function main() {
       return;
     }
     legend.hidden = false;
-    $("#legendTitle").textContent = info.def.name + "（" + (info.def.kind === "province" ? "省级" : "市级") + "）";
+    $("#legendTitle").textContent = (currentLens === "quarter" ? "" : currentLens === "pop" ? "各市最近年份 · " : "2025 · ") + info.def.name + "（" + (info.def.kind === "province" ? "省级" : "市级") + "）";
     $("#legendBar").style.background = `linear-gradient(90deg, ${RAMP.join(",")})`;
     $("#legendLo").textContent = fmtLensValue(info.lo, info.def.format);
     $("#legendHi").textContent = fmtLensValue(info.hi, info.def.format);
@@ -157,6 +164,10 @@ async function main() {
     }
   }
 
+  function boxScroll(id) {
+    const el = document.querySelector('[data-lens="' + id + '"]');
+    if (el) el.parentElement.scrollLeft = el.offsetLeft - 48;
+  }
   function applyLens(id, silent) {
     currentLens = id;
     const def = lensDefs.get(id);
@@ -166,6 +177,8 @@ async function main() {
       map.setLens(def);
     }
     renderLensChips();
+    boxScroll(id);
+    if (!silent && wide() && (id === "quarter" || panel.querySelector(".ranking"))) openOverview();
     updateLegend();
     if (!silent) syncURL();
   }
@@ -177,12 +190,14 @@ async function main() {
     document.body.classList.add("panel-open");
     panel.scrollTop = 0;
     panelOpen = true;
+    map.panelReserve = wide() ? 368 : 0;
   }
 
   function closePanel() {
     panel.classList.remove("open");
     document.body.classList.remove("panel-open");
     panelOpen = false;
+    map.panelReserve = 0;
     currentCity = null;
     map.select(null, null);
     syncURL();
@@ -209,7 +224,7 @@ async function main() {
 
   function openOverview() {
     currentCity = null;
-    openPanel(overviewPanel(data));
+    openPanel(overviewPanel(data, currentLens === "quarter"));
     map.select(null, null);
     syncURL();
   }
@@ -390,7 +405,18 @@ async function main() {
       map.hover = hit.cell;
       map.requestRender();
     }
-    if (hit.cityId) {
+    if (hit.province && map.lens?.kind === "province") {
+      const p = data.provByCode.get(hit.province);
+      const period = currentLens === "quarter" ? "" : "2025 年 ";
+      showTip(e.clientX, e.clientY, `<b>${esc(p.short)}</b><br>${period}${map.lens.name}　<em>${fmtLensValue(p[map.lens.field], map.lens.format)}</em>`);
+      canvas.style.cursor = "pointer";
+    } else if (hit.cityId && map.lens) {
+      const c = data.cityById.get(hit.cityId);
+      const year = currentLens === "pop" ? c.popYear : 2025;
+      const note = currentLens === "percapita" ? "（估算）" : "";
+      showTip(e.clientX, e.clientY, `<b>${esc(c.name)}</b><br>${year} 年 ${map.lens.name}${note}　<em>${fmtLensValue(c[map.lens.field], map.lens.format)}</em>`);
+      canvas.style.cursor = "pointer";
+    } else if (hit.cityId) {
       const c = data.cityById.get(hit.cityId);
       const g = c.growthPct != null ? `　<small>名义 ${c.growthPct > 0 ? "+" : ""}${c.growthPct.toFixed(1)}%</small>` : "";
       showTip(e.clientX, e.clientY, `<b>${esc(c.name)}</b>　<small>${esc(c.provinceName)}</small><br>
@@ -413,7 +439,8 @@ async function main() {
     if (drag && !drag.moved) {
       const rect = canvas.getBoundingClientRect();
       const hit = map.hit(e.clientX - rect.left, e.clientY - rect.top);
-      if (hit.cityId) selectCity(hit.cityId);
+      if (hit.province && map.lens?.kind === "province") selectProvince(hit.province);
+      else if (hit.cityId) selectCity(hit.cityId);
       else if (hit.province) selectProvince(hit.province);
     }
     drag = null;
@@ -463,6 +490,8 @@ async function main() {
       renderAlmanac();
       return;
     }
+    const region = e.target.closest("[data-region]");
+    if (region) return selectProvince(region.dataset.region);
     const cityBtn = e.target.closest("[data-city]");
     if (cityBtn) {
       selectCity(cityBtn.dataset.city);
@@ -510,13 +539,24 @@ async function main() {
   // ---------- resize ----------
   function resize() {
     map.resize();
-    if (wide() !== (map.panelReserve > 0)) {
-      map.panelReserve = wide() && panelOpen ? 368 : 0;
-      map.fit();
-    }
+    map.panelReserve = wide() && panelOpen ? 368 : 0;
+    map.fit();
   }
   window.addEventListener("resize", resize);
 
+  $("#overview").onclick = openOverview;
+  $("#home").onclick = () => { map.fit(); syncURL(); };
+  for (const [id, factor] of [["#plus",1.5],["#minus",1/1.5]]) {
+    $(id).onclick = () => {
+      map.zoomAt((map.cssW-map.panelReserve)/2,map.cssH/2,factor);
+      syncURL();
+    };
+  }
+  $("#labels").onclick = e => {
+    map.hideLabels = !map.hideLabels;
+    e.currentTarget.setAttribute("aria-pressed", !map.hideLabels);
+    map.requestRender();
+  };
   // ---------- boot ----------
   map.panelReserve = wide() ? 368 : 0;
   map.fit();

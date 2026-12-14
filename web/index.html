@@ -10,13 +10,14 @@
 <header class="topbar">
   <div class="brand">
     <h1>华夏方舆</h1>
-    <span>中国 · 一张用数据画成的六边形地图</span>
+    <span>中国地形与经济图志</span>
   </div>
   <div class="search">
     <input id="q" type="search" placeholder="搜索城市，如 深圳、喀什" autocomplete="off" spellcheck="false">
     <div class="results" id="results" hidden></div>
   </div>
   <nav class="nav">
+    <button id="overview">全国</button>
     <button id="almanacBtn" title="全部城市一览">百科</button>
     <button id="aboutBtn" title="数据与方法">关于</button>
   </nav>
@@ -25,6 +26,12 @@
 <main id="stage">
   <canvas id="map"></canvas>
 
+  <div class="controls">
+    <button id="plus" aria-label="放大">＋</button>
+    <button id="minus" aria-label="缩小">−</button>
+    <button id="home" title="全图">全图</button>
+    <button id="labels" aria-pressed="true" title="切换地名">地名</button>
+  </div>
   <div class="lenses" id="lenses" role="toolbar" aria-label="数据透镜"></div>
 
   <div class="legend" id="legend" hidden>
@@ -36,12 +43,12 @@
 
   <div class="tooltip" id="tip" hidden></div>
 
-  <div class="hint" id="hint">拖动平移 · 滚轮缩放 · 点城市看数字，点省名看全省</div>
+  <div class="hint" id="hint">拖动平移 · 滚轮缩放 · 点击地图查看详情</div>
 
   <div class="scalebar"><span id="scaleLabel">500 公里</span><i id="scaleBar"></i></div>
 
   <footer class="credit">
-    数据：2025 年各市、各省统计公报　边界：DataV（标准地图）　地形：ETOPO1
+    2026 前三季 · 2025 年度　DataV / ETOPO1
     <span>·</span> 仅供学习，不作为权威地图使用
   </footer>
 </main>

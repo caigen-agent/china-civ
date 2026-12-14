@@ -105,6 +105,19 @@ export function cityPanel(c, data) {
   </div>`;
 }
 
+function latest(data, p, annual = true) {
+  const q = data.quarter;
+  const yi = p ? q.regionalYi[p.short] : q.nationalYi;
+  if (!yi) return "";
+  const rank = 1 + Object.values(q.regionalYi).filter(v => v > yi).length;
+  return `<section class="latest">
+    <div>${q.period} · GDP</div>
+    <strong>${yi.toLocaleString("zh-CN")}</strong> 亿元
+    <div>${p ? "31 个省级地区中排名第 " + rank : "按不变价同比增长 " + q.realGrowth + "%"} ·
+    <a href="${p ? q.regionalSource : q.nationalSource}" target="_blank" rel="noopener">${p ? "对外经贸大学 · 表 1" : "国家统计局 · 表 1"} ↗</a></div>
+  </section>${annual ? '<h3 class="annual">2025 年度指标</h3>' : ''}`;
+}
+
 export function provincePanel(p, data) {
   const gdp = fmtGdp(p.gdp);
   const pop = fmtPop(p.pop);
@@ -124,6 +137,7 @@ export function provincePanel(p, data) {
     <div class="p-sub">${esc(p.name)} · 收录 ${cities.length} 个城市${p.areaKm2 ? " · 约 " + fmtArea(p.areaKm2) : ""}</div>
   </div>
   <div class="p-body">
+    ${latest(data, p)}
     <div class="stats">
       ${stat("地区生产总值", gdp.v, gdp.unit, p.gdp ? [p.gdpRank ? `全国第 ${p.gdpRank} 位` : "", p.shareNation ? `占全国 ${(p.shareNation * 100).toFixed(1)}%` : ""].filter(Boolean).join(" · ") : "未收录")}
       ${stat("常住人口", pop.v, pop.unit, p.popYear ? `${p.popYear} 年末${p.popRank ? ` · 全国第 ${p.popRank} 位` : ""}` : "")}
@@ -145,18 +159,29 @@ export function provincePanel(p, data) {
   </div>`;
 }
 
-export function overviewPanel(data) {
+export function overviewPanel(data, ranked = false) {
+  if (ranked) {
+    const regions = data.provinces.filter(p => p.quarterGDP).sort((a,b) => b.quarterGDP-a.quarterGDP);
+    return `<div class="p-head"><button class="p-close" data-close="panel">×</button>
+      <div class="p-kicker">${data.quarter.period} · 现价累计</div><h2>地区生产总值</h2></div>
+      <div class="p-body ranking">${latest(data, null, false)}
+      <h3>31 个省级地区 · 亿元</h3>
+      ${regions.map((p,i) => `<button data-region="${p.code}" style="--share:${100*p.quarterGDP/regions[0].quarterGDP}%">
+        <small>${i+1}</small> ${esc(p.short)} <b>${fmtNum(p.quarterGDP/1e8)}</b></button>`).join("")}
+      <p class="src"><a href="${data.quarter.regionalSource}" target="_blank" rel="noopener">对外经济贸易大学数字经济实验室 · 表 1 ↗</a></p></div>`;
+  }
   const n = data.nation;
   const top = data.citiesSorted.slice(0, 10);
   const land = data.world.terrain.reduce((k, t) => k + (t > 0 ? 1 : 0), 0);
   return `
   <div class="p-head">
     <button class="p-close" data-close="panel" aria-label="关闭">×</button>
-    <div class="p-kicker">全国概览 · 2025</div>
+    <div class="p-kicker">全国概览 · 2026 / 09</div>
     <h2>中国</h2>
     <div class="p-sub">${data.cities.length} 个城市 · ${land.toLocaleString("zh-CN")} 个陆地六边形</div>
   </div>
   <div class="p-body">
+    ${latest(data)}
     <div class="stats">
       ${stat("国内生产总值", (n.gdp / 1e12).toFixed(2), "万亿元", `同比 +${(n.gdpGrowth * 100).toFixed(1)}%`)}
       ${stat("年末人口", (n.population / 1e8).toFixed(2), "亿人", "2025 年末")}
@@ -167,9 +192,9 @@ export function overviewPanel(data) {
       ${stat("陆地面积", "960", "万平方公里", "约数")}
       ${stat("城市数", String(data.cities.length), "个", "含港澳台")}
     </div>
-    <div class="sec"><h3>经济体量前十</h3>${cityRows(top, data, 10)}</div>
+    <div class="sec"><h3>2025 年城市 GDP 前十</h3>${cityRows(top, data, 10)}</div>
     <div class="sec"><h3>怎么读</h3>
-      <div class="p-note">每个六边形约 25 公里宽、1,624 平方公里。颜色表示地形；点底部的透镜，可以换成经济、人口、收入、增速、城镇化等视角。点击城市看它的数字，点击省份看全省。</div>
+      <div class="p-note">每个六边形对边间距约 43.3 公里、1,624 平方公里。颜色表示地形；点底部的透镜，可以换成经济、人口、收入、增速、城镇化等视角。点击城市看它的数字，点击省份看全省。</div>
     </div>
     <div class="src">国家数据：国家统计局《2025 年国民经济和社会发展统计公报》。城市与省份数据见各市、各省 2025 年统计公报。</div>
   </div>`;
@@ -214,12 +239,13 @@ export function aboutSheet(data) {
     <ul>
       <li>投影：球面 Albers 等积圆锥（标准纬线 25°N / 47°N），单位公里。等积保证每个六边形代表同样的面积。</li>
       <li>网格：尖顶六边形，外接圆半径 25 公里，交错行排列；每个格子约 1,624 平方公里。</li>
-      <li>地形：对每个格子取 19 个采样点的高程，按均值与起伏分类为平原、丘陵、山地、高原、高山、雪山；阴影由邻格高差计算。</li>
+      <li>地形：对每个格子取 19 个采样点的高程，按均值与起伏分类为平原、丘陵、山地、高原、高山、雪山；浮雕使用 ETOPO1 高程插值与西北光照。细部纹理、垂直起伏和设色为艺术处理，底板仅作衬托。</li>
       <li>城市：地级行政区的边界来自 DataV，驻地取行政中心；GDP、增速、收入来自 2025 年统计公报；三次产业仍为 2023 年口径。</li>
       <li>人均 GDP：2025 年 GDP ÷ 最近一年常住人口。直辖市用 2025 年末人口，其余城市多为 2023 年末人口，属估算值。</li>
       <li>缺失即缺失：没有公开数据的城市在透镜上不上色，面板显示“—”，不按 0 处理。</li>
     </ul>
     <h3>数据来源</h3>
+    <p>${data.quarter.period} GDP · <a href="${data.quarter.nationalSource}" target="_blank" rel="noopener">国家统计局初步核算表 1</a> · <a href="${data.quarter.regionalSource}" target="_blank" rel="noopener">对外经济贸易大学数字经济实验室表 1</a>。地区总量取整至亿元，未收录港澳台。</p>
     <div class="sources">${src}</div>
     <h3>边界说明</h3>
     <ul>

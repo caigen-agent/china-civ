@@ -5,7 +5,7 @@ import { fmtGdpShort } from "./format.js";
 const SERIF = '"Songti SC","STSong","Noto Serif CJK SC",serif';
 const SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
 
-const RAMP = ["#f7ecd0", "#f0d99b", "#e5bd63", "#d99a45", "#c8743a", "#b04a30", "#8c2c22"];
+export const RAMP = ["#f7ecd0", "#f0d99b", "#e5bd63", "#d99a45", "#c8743a", "#b04a30", "#8c2c22"];
 
 function hexToRgb(h) {
   const n = parseInt(h.slice(1), 16);
@@ -76,6 +76,18 @@ export class MapView {
       this.unitCorners.push([Math.cos(a) * this.grid.radius, Math.sin(a) * this.grid.radius]);
     }
 
+    this.land = new Path2D();
+    this.world.owner.forEach((owner, i) => {
+      if (owner < 0 || this.world.water[i]) return;
+      this.grid.corners(i).forEach(([x,y], k) => {
+        if (k) this.land.lineTo(x,y);
+        else this.land.moveTo(x,y);
+      });
+      this.land.closePath();
+    });
+    this.relief = new Image();
+    this.relief.onload = () => this.requestRender();
+    this.relief.src = "data/relief.webp";
     this.resize();
   }
 
@@ -170,7 +182,7 @@ export class MapView {
 
   zoomAt(px, py, factor) {
     const v = this.view;
-    const s = Math.max(0.08, Math.min(6, v.s * factor));
+    const s = Math.max(0.045, Math.min(6, v.s * factor));
     const k = s / v.s;
     v.x = px - (px - v.x) * k;
     v.y = py - (py - v.y) * k;
@@ -291,9 +303,9 @@ export class MapView {
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const sea = ctx.createLinearGradient(0, 0, 0, H);
-    sea.addColorStop(0, "#c2dde2");
-    sea.addColorStop(0.55, "#a7cdd6");
-    sea.addColorStop(1, "#8dbbc8");
+    sea.addColorStop(0, "#38666a");
+    sea.addColorStop(0.55, "#214951");
+    sea.addColorStop(1, "#102f3a");
     ctx.fillStyle = sea;
     ctx.fillRect(0, 0, W, H);
 
@@ -304,36 +316,34 @@ export class MapView {
     const [wx1, wy1] = this.toWorld(W, H);
     const pad = 60;
 
-    this.drawCountries(ctx);
+    ctx.beginPath();
+    for (let x = Math.floor(wx0/250)*250; x < wx1; x+=250) {
+      ctx.moveTo(x,wy0); ctx.lineTo(x,wy1);
+    }
+    for (let y = Math.floor(wy0/250)*250; y < wy1; y+=250) {
+      ctx.moveTo(wx0,y); ctx.lineTo(wx1,y);
+    }
+    ctx.strokeStyle = "#e6fffa12";
+    ctx.lineWidth = .7/v.s;
+    ctx.stroke();
     this.drawHexes(ctx, wx0 - pad, wy0 - pad, wx1 + pad, wy1 + pad);
+    ctx.save();
+    ctx.clip(this.land);
     this.drawLakes(ctx);
     this.drawRivers(ctx);
+    ctx.restore();
     this.drawBorders(ctx);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawProvinceLabels(ctx);
-    this.drawBanners(ctx);
+    this.banners = [];
+    this.labelBoxes = [];
+    if (!this.hideLabels) {
+      if (this.lens?.kind === "province" || (!this.lens && v.s < .23)) this.drawProvinceLabels(ctx);
+      else this.drawBanners(ctx);
+    }
     this.drawInset(ctx);
     this.drawVignette(ctx, W, H);
     if (this.onRender) this.onRender();
-  }
-
-  drawCountries(ctx) {
-    const s = this.view.s;
-    ctx.fillStyle = "#e8dfc9";
-    ctx.strokeStyle = "rgba(150,130,100,0.45)";
-    ctx.lineWidth = 1 / s;
-    for (const c of this.world.countries) {
-      ctx.beginPath();
-      for (const ring of c.rings) {
-        if (ring.length < 3) continue;
-        ctx.moveTo(ring[0][0], ring[0][1]);
-        for (let i = 1; i < ring.length; i++) ctx.lineTo(ring[i][0], ring[i][1]);
-        ctx.closePath();
-      }
-      ctx.fill("evenodd");
-      ctx.stroke();
-    }
   }
 
   drawHexes(ctx, x0, y0, x1, y1) {
@@ -348,60 +358,69 @@ export class MapView {
     const unit = this.unitCorners;
     const cols = this.cols;
 
-    // ocean hex texture
-    ctx.strokeStyle = "rgba(70,115,130,0.14)";
-    ctx.lineWidth = 0.7 / s;
-    ctx.beginPath();
-    for (let idx = 0; idx < w.owner.length; idx++) {
-      if (w.water[idx] === 0 && w.owner[idx] >= 0) continue;
-      const col = idx % cols;
-      const row = (idx / cols) | 0;
-      const cx = SQRT3 * grid.radius * (col + 0.5 * (row & 1));
-      const cy = 1.5 * grid.radius * row;
-      if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
-      ctx.moveTo(cx + unit[0][0], cy + unit[0][1]);
-      for (let k = 1; k < 6; k++) ctx.lineTo(cx + unit[k][0], cy + unit[k][1]);
-      ctx.closePath();
+    const raised = !lens && this.relief.naturalWidth;
+    {
+      ctx.save();
+      ctx.translate(0, 6/s);
+      ctx.fillStyle = "#655544";
+      ctx.shadowColor = "rgba(19,40,47,.54)";
+      ctx.shadowOffsetY = 6*this.dpr;
+      ctx.shadowBlur = 14*this.dpr;
+      ctx.fill(this.land);
+      ctx.restore();
+      ctx.fillStyle = "#bcc3b0";
+      ctx.fill(this.land);
     }
-    ctx.stroke();
-
-    // land hexes, batched by fill colour
-    const buckets = new Map();
-    for (let idx = 0; idx < w.owner.length; idx++) {
-      if (w.owner[idx] < 0 || w.water[idx] !== 0) continue;
-      const col = idx % cols;
-      const row = (idx / cols) | 0;
-      const cx = SQRT3 * grid.radius * (col + 0.5 * (row & 1));
-      const cy = 1.5 * grid.radius * row;
-      if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
-      let color = fills[idx];
-      if (lens) {
-        if (lens.kind === "province") {
-          const code = provCodeByOwner[w.owner[idx]];
-          color = lensColor.get(code) || this.fillMuted[idx];
-        } else {
-          const ci = w.city[idx];
-          const id = ci >= 0 ? cityIds[ci] : null;
-          color = (id && lensColor.get(id)) || this.fillMuted[idx];
+    if (raised) {
+      ctx.save();
+      ctx.clip(this.land);
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(this.relief, 0, 0, w.width, w.height);
+      if (s > .22) {
+        ctx.strokeStyle = "rgba(255,247,213,.2)";
+        ctx.lineWidth = .65/s;
+        ctx.stroke(this.land);
+      }
+      ctx.restore();
+    } else {
+      // land hexes, batched by fill colour
+      const buckets = new Map();
+      for (let idx = 0; idx < w.owner.length; idx++) {
+        if (w.owner[idx] < 0 || w.water[idx] !== 0) continue;
+        const col = idx % cols;
+        const row = (idx / cols) | 0;
+        const cx = SQRT3 * grid.radius * (col + 0.5 * (row & 1));
+        const cy = 1.5 * grid.radius * row;
+        if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
+        let color = fills[idx];
+        if (lens) {
+          if (lens.kind === "province") {
+            const code = provCodeByOwner[w.owner[idx]];
+            color = lensColor.get(code) || "#c9bfae";
+          } else {
+            const ci = w.city[idx];
+            const id = ci >= 0 ? cityIds[ci] : null;
+            color = (id && lensColor.get(id)) || "#c9bfae";
+          }
         }
+        let arr = buckets.get(color);
+        if (!arr) buckets.set(color, (arr = []));
+        arr.push(cx, cy);
       }
-      let arr = buckets.get(color);
-      if (!arr) buckets.set(color, (arr = []));
-      arr.push(cx, cy);
-    }
-    for (const [color, pts] of buckets) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i += 2) {
-        const cx = pts[i];
-        const cy = pts[i + 1];
-        ctx.moveTo(cx + unit[0][0], cy + unit[0][1]);
-        for (let k = 1; k < 6; k++) ctx.lineTo(cx + unit[k][0], cy + unit[k][1]);
-        ctx.closePath();
+      for (const [color, pts] of buckets) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i += 2) {
+          const cx = pts[i];
+          const cy = pts[i + 1];
+          ctx.moveTo(cx + unit[0][0], cy + unit[0][1]);
+          for (let k = 1; k < 6; k++) ctx.lineTo(cx + unit[k][0], cy + unit[k][1]);
+          ctx.closePath();
+        }
+        ctx.fill();
       }
-      ctx.fill();
-    }
 
+    }
     // hover + selection outlines
     if (this.hover >= 0) this.outline(ctx, this.hover, "rgba(110,58,38,0.75)", 1.6 / s);
     if (this.sel.type === "city") {
@@ -440,8 +459,8 @@ export class MapView {
       }
       ctx.stroke();
     };
-    draw(this.bordersInner, "rgba(255,250,238,0.62)", 1.1);
-    draw(this.bordersNational, "rgba(184,60,38,0.92)", 2.0);
+    draw(this.bordersInner, "rgba(255,250,238,0.55)", .85);
+    draw(this.bordersNational, "rgba(255,239,188,0.98)", 1.4);
   }
 
   drawLakes(ctx) {
@@ -463,7 +482,7 @@ export class MapView {
 
   drawRivers(ctx) {
     const s = this.view.s;
-    ctx.strokeStyle = "rgba(64,132,158,0.62)";
+    ctx.strokeStyle = "rgba(72,167,204,0.85)";
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const r of this.world.rivers) {
@@ -479,9 +498,9 @@ export class MapView {
 
   drawProvinceLabels(ctx) {
     const s = this.view.s;
-    if (s < 0.1) return;
-    const fs = Math.max(10, Math.min(20, 11 + 22 * (s - 0.16)));
-    ctx.font = `${fs}px ${SERIF}`;
+    if (s < 0.055) return;
+    const fs = Math.max(10, Math.min(20, 13 + 32 * (s - 0.16)));
+    ctx.font = `bold ${fs+1}px ${SERIF}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     this.labelBoxes = [];
@@ -489,20 +508,22 @@ export class MapView {
       if (!p.label) continue;
       const [x, y] = this.toScreen(p.label.x, p.label.y);
       if (x < -80 || y < -40 || x > this.cssW + 80 || y > this.cssH + 40) continue;
+      if (s < .11 && ["11","12","31","81","82","64"].includes(p.code)) continue;
       const txt = p.short;
       const tw = ctx.measureText(txt).width;
+      if (this.labelBoxes.some(b => x+tw/2 > b.x0 && x-tw/2 < b.x1 && y+fs/2 > b.y0 && y-fs/2 < b.y1)) continue;
       this.labelBoxes.push({ code: p.code, x0: x - tw / 2 - 5, x1: x + tw / 2 + 5, y0: y - fs / 2 - 4, y1: y + fs / 2 + 4 });
-      ctx.strokeStyle = "rgba(252,246,230,0.88)";
+      ctx.strokeStyle = "rgba(22,40,37,0.72)";
       ctx.lineWidth = 3.6;
       ctx.strokeText(txt, x, y);
-      ctx.fillStyle = "rgba(56,40,26,0.9)";
+      ctx.fillStyle = "#fffcef";
       ctx.fillText(txt, x, y);
     }
   }
 
   drawBanners(ctx) {
     const s = this.view.s;
-    const showVal = s >= 0.2;
+    const showVal = s >= 0.35 && (!this.lens || this.lens.field === "gdp");
     const cities = this.data.bannerOrder || this.data.citiesSorted;
     const placed = [];
     this.banners = [];
@@ -514,6 +535,7 @@ export class MapView {
       if (sx < -60 || sy < -40 || sx > W + 60 || sy > H + 40) continue;
       const sel = this.sel.type === "city" && this.sel.id === c.id;
 
+      if (!sel && s < .32 && !c.capital && !c.provinceTop) continue;
       const name = c.name;
       const val = showVal && c.gdp ? fmtGdpShort(c.gdp) : "";
       ctx.font = `600 12px ${SANS}`;
@@ -593,10 +615,10 @@ export class MapView {
     const ins = this.world.inset;
     if (!ins || !ins.lines.length) return;
     const narrow = this.cssW < 861;
-    const w = narrow ? 104 : 146;
-    const h = narrow ? 140 : 196;
+    const w = narrow ? 76 : 108;
+    const h = narrow ? 102 : 146;
     const x = narrow ? 10 : 16;
-    const y = this.cssH - h - (narrow ? 100 : 56);
+    const y = this.cssH - h - (narrow ? 70 : 82);
     const padTop = 20;
 
     ctx.save();
